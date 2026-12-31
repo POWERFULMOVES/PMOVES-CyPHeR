@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto'
 // Input-size handling. The contract (3000 tokens, 0.1 overlap rate) is the one
 // PMOVES-transcribe-and-fetch already uses, so cipher and the ingest path agree
 // on what a chunk is; see embedding-chunking.ts for the citations.
-import { countTokens, poolVectors, splitForEmbedding } from './embedding-chunking.js'
+import { countTokens, embedLimits, poolVectors, splitForEmbedding, truncateToTokens } from './embedding-chunking.js'
 
 const DEFAULT_TENSORZERO_URL = process.env.TENSORZERO_URL ?? 'http://tensorzero-gateway:3000'
 const DEFAULT_QDRANT_URL = process.env.QDRANT_URL ?? 'http://qdrant:6333'
@@ -134,6 +134,36 @@ class EmbeddingSidecar {
       `pmoves-embed: ~${countTokens(text)} est. tokens -> ${chunks.length} chunks (${backend})${lost}\n`,
     )
     return {dim: pooled.length, vector: pooled}
+  }
+
+  /**
+   * Embed a QUERY — truncated to the token budget, in exactly one backend call.
+   *
+   * MEASURED 2026-12-31: the five query call sites (memory-routes.ts:96,
+   * mcp-sse.ts:740/787/833/866) passed caller-supplied text straight to embed() with no
+   * length validation. The document paths are bounded by memory-manager.ts's
+   * MAX_CONTENT_LENGTH = 10,000 characters, but nothing bounded a query — and an oversized
+   * query is the only remaining way to hand the embedder more than its 8,192-token window.
+   * That is the shape of the failure logged as exceed_context_size_error with
+   * n_prompt_tokens 147995.
+   *
+   * Truncation, not chunking: a query is one semantic pointer, so pooling chunks would blur
+   * what it is pointing at, and a search should not cost N sequential embed calls.
+   */
+  async embedQuery(text: string): Promise<EmbeddingResult | null> {
+    const {maxTokens} = embedLimits()
+    const bounded = truncateToTokens(text, maxTokens)
+    if (bounded.text.trim().length === 0) return null
+    if (bounded.truncated) {
+      process.stderr.write(
+        `pmoves-embed: query truncated to ~${maxTokens} tokens (was ~${countTokens(text)}); ` +
+          'queries are bounded, not chunked\n',
+      )
+    }
+
+    const result = await this.embedTensorZero(bounded.text)
+    if (result) return result
+    return this.embedOllama(bounded.text)
   }
 
   async ensureCollection(): Promise<boolean> {

@@ -93,7 +93,7 @@ export function createMemoryRoutes(memoryManager: MemoryManager, nats: PmovesNat
       const scopedAgentId = agentIdRaw && agentIdRaw !== '*' ? agentIdRaw : undefined
       assertAgentId(req, agentIdRaw, true)
 
-      const queryEmbedding = await sidecar.embed(q)
+      const queryEmbedding = await sidecar.embedQuery(q)
       let results: Array<{agentId?: string; category: string; content: string; created_at: string; id: string; score?: number; tags: string[];}>
 
       if (queryEmbedding) {

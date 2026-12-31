@@ -137,6 +137,33 @@ export function splitForEmbedding(text: string, options: SplitOptions = {}): str
 }
 
 /**
+ * Bound a text to a token budget by keeping its HEAD.
+ *
+ * This is the query counterpart to splitForEmbedding, and the difference is deliberate.
+ * A retrieval query is one semantic pointer; chunking it and mean-pooling the pieces would
+ * blur exactly the specificity that makes it retrieve anything, and would cost N sequential
+ * backend calls per search. Truncation keeps one vector in one call and still cannot overflow
+ * the window.
+ *
+ * Head, not tail or middle: the intent of a query — and the identity of a document — is at the
+ * front. Truncating the tail loses the least.
+ */
+export function truncateToTokens(text: string, maxTokens: number): {text: string; truncated: boolean} {
+  // Floor of 1 so a nonsense budget degrades to "a few characters" rather than throwing or
+  // returning the whole string; callers pass embedLimits().maxTokens, which is clamped anyway.
+  const budget = Math.max(1, Math.floor(maxTokens))
+  if (countTokens(text) <= budget) return {text, truncated: false}
+
+  const maxChars = Math.max(1, Math.floor(budget * CHARS_PER_TOKEN))
+  let cut = text.slice(0, maxChars)
+  // Prefer a whitespace boundary so the last word is not chopped in half, but only when that
+  // boundary is near the end — otherwise a long unbroken token would collapse the budget.
+  const lastSpace = cut.search(/\s\S*$/)
+  if (lastSpace > Math.floor(maxChars * 0.8)) cut = cut.slice(0, lastSpace)
+  return {text: cut.trimEnd(), truncated: true}
+}
+
+/**
  * Mean-pool a set of chunk vectors into one unit-length vector.
  *
  * Mean pooling is the honest choice here: it is order-insensitive and it keeps
