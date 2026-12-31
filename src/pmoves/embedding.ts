@@ -23,6 +23,11 @@
 
 import { randomUUID } from 'node:crypto'
 
+// Input-size handling. The contract (3000 tokens, 0.1 overlap rate) is the one
+// PMOVES-transcribe-and-fetch already uses, so cipher and the ingest path agree
+// on what a chunk is; see embedding-chunking.ts for the citations.
+import { countTokens, poolVectors, splitForEmbedding } from './embedding-chunking.js'
+
 const DEFAULT_TENSORZERO_URL = process.env.TENSORZERO_URL ?? 'http://tensorzero-gateway:3000'
 const DEFAULT_QDRANT_URL = process.env.QDRANT_URL ?? 'http://qdrant:6333'
 const DEFAULT_QDRANT_COLLECTION = process.env.QDRANT_COLLECTION ?? 'pmoves_cipher_memory'
@@ -88,9 +93,47 @@ class EmbeddingSidecar {
   }
 
   async embed(text: string): Promise<EmbeddingResult | null> {
-    const tzResult = await this.embedTensorZero(text)
-    if (tzResult) return tzResult
-    return this.embedOllama(text)
+    // Split BEFORE asking a backend. Ollama's embedding child runs
+    // `llama-server -c 8192`, and a caller that sends more than that gets either
+    // a 400 (strict) or a 200 carrying a vector for the first 8192 tokens only
+    // (permissive, measured here). Both are wrong; the split makes them equal.
+    const chunks = splitForEmbedding(text)
+    if (chunks.length === 0) return null
+
+    if (chunks.length === 1) {
+      const single = await this.embedTensorZero(chunks[0])
+      if (single) return single
+      return this.embedOllama(chunks[0])
+    }
+
+    const vectors: number[][] = []
+    let viaOllama = 0
+    for (const chunk of chunks) {
+      // Sequential on purpose. These chunks all land on the SAME model behind one
+      // GPU, so fanning out with Promise.all would queue them on the runtime anyway
+      // while making partial failure ambiguous; an ordered loop lets a failed chunk
+      // be counted and reported instead of silently reducing the pooled vector.
+      // eslint-disable-next-line no-await-in-loop -- see above; ordering is the point
+      let result = await this.embedTensorZero(chunk)
+      if (!result) {
+        // eslint-disable-next-line no-await-in-loop -- same reason as the line above
+        result = await this.embedOllama(chunk)
+        if (result) viaOllama += 1
+      }
+
+      if (result) vectors.push(result.vector)
+    }
+
+    if (vectors.length === 0) return null
+    const pooled = poolVectors(vectors)
+    if (!pooled) return null
+
+    const backend = viaOllama === 0 ? 'tensorzero' : `${viaOllama}/${chunks.length} via ollama fallback`
+    const lost = vectors.length < chunks.length ? ` WARNING: ${chunks.length - vectors.length} chunk(s) failed` : ''
+    process.stderr.write(
+      `pmoves-embed: ~${countTokens(text)} est. tokens -> ${chunks.length} chunks (${backend})${lost}\n`,
+    )
+    return {dim: pooled.length, vector: pooled}
   }
 
   async ensureCollection(): Promise<boolean> {
