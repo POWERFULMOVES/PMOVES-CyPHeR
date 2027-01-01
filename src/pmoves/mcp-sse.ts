@@ -737,7 +737,7 @@ export function buildMcpServer(memoryManager: MemoryManager, nats: PmovesNatsEmi
       if (!agentId) throw new Error('agentId is required for pmoves_cipher_search')
       const scopedAgentId = agentId === '*' ? undefined : agentId
       const sidecar = getEmbeddingSidecar()
-      const queryEmbedding = await sidecar.embed(query)
+      const queryEmbedding = await sidecar.embedQuery(query)
       let results: Array<{agentId?: string; category: string; content: string; id: string; score?: number; tags: string[];}>
 
       if (queryEmbedding) {
@@ -784,7 +784,7 @@ export function buildMcpServer(memoryManager: MemoryManager, nats: PmovesNatsEmi
       if (!agentId) throw new Error('agentId is required for pmoves_cipher_reasoning_patterns')
       const scopedAgentId = agentId === '*' ? undefined : agentId
       const sidecar = getEmbeddingSidecar()
-      const queryEmbedding = await sidecar.embed(query)
+      const queryEmbedding = await sidecar.embedQuery(query)
       let results: Array<{agentId?: string; category: string; content: string; id: string; score?: number}>
 
       if (queryEmbedding) {
@@ -830,7 +830,7 @@ export function buildMcpServer(memoryManager: MemoryManager, nats: PmovesNatsEmi
     if (name === TOOL_SESSION_RECALL) {
       const {agentId, limit = 3, query = 'latest session'} = args as {agentId: string; limit?: number; query?: string;}
       const sidecar = getEmbeddingSidecar()
-      const queryEmbedding = await sidecar.embed(`${query} ${agentId}`)
+      const queryEmbedding = await sidecar.embedQuery(`${query} ${agentId}`)
       let results: Array<{activeLanes?: string[]; content: string; harness?: string; id: string; model?: string; score?: number; ts: string;}>
 
       if (queryEmbedding) {
@@ -863,7 +863,7 @@ export function buildMcpServer(memoryManager: MemoryManager, nats: PmovesNatsEmi
       const scopedAgentId = agentId === '*' ? undefined : agentId
       const hirag = getHiragClient()
       const sidecar = getEmbeddingSidecar()
-      const queryEmbedding = await sidecar.embed(query)
+      const queryEmbedding = await sidecar.embedQuery(query)
 
       const [hiragResults, cipherResults] = await Promise.all([
         hirag.query({query, rerank, topK}),
